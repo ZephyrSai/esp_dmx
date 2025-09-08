@@ -22,6 +22,18 @@
 #define DMX_UART_FULL_DEFAULT 1
 #define DMX_UART_EMPTY_DEFAULT 8
 
+// 🔧 New helper: map DMX port → periph module
+static inline periph_module_t dmx_uart_periph(dmx_port_t dmx_num) {
+  switch (dmx_num) {
+    case 0: return PERIPH_UART0_MODULE;
+    case 1: return PERIPH_UART1_MODULE;
+#if SOC_UART_NUM > 2
+    case 2: return PERIPH_UART2_MODULE;
+#endif
+    default: return PERIPH_UART0_MODULE;
+  }
+}
+
 static struct dmx_uart_t {
   const int num;
   uart_dev_t *const dev;
@@ -29,7 +41,7 @@ static struct dmx_uart_t {
 } dmx_uart_context[DMX_NUM_MAX] = {
     {.num = 0, .dev = UART_LL_GET_HW(0)},
     {.num = 1, .dev = UART_LL_GET_HW(1)},
-#if SOC_UART_NUM > 2
+#if DMX_NUM_MAX > 2
     {.num = 2, .dev = UART_LL_GET_HW(2)},
 #endif
 };
@@ -327,23 +339,23 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
 
-  periph_module_enable(uart_periph_signal[dmx_num].module);
+  // 🔧 Changed: use helper instead of .module
+  periph_module_enable(dmx_uart_periph(dmx_num));
   if (dmx_num != 0) {  // Default UART port for console
 #if SOC_UART_REQUIRE_CORE_RESET
     // ESP32C3 workaround to prevent UART outputting garbage data
     uart_ll_set_reset_core(uart->dev, true);
-    periph_module_reset(uart_periph_signal[dmx_num].module);
+    periph_module_reset(dmx_uart_periph(dmx_num));   // 🔧 changed
     uart_ll_set_reset_core(uart->dev, false);
 #else
-    periph_module_reset(uart_periph_signal[dmx_num].module);
+    periph_module_reset(dmx_uart_periph(dmx_num));   // 🔧 changed
 #endif
   }
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
   uint32_t sclk_freq;
 #if CONFIG_IDF_TARGET_ESP32C6
-  // UART2 on C6 is a LP UART, with fixed GPIO pins for tx, rx, and rts
   if (dmx_num == 2) {
-    LP_CLKRST.lpperi.lp_uart_clk_sel = 0;  // Use LP_UART_SCLK_LP_FAST
+    LP_CLKRST.lpperi.lp_uart_clk_sel = 0;
   } else {
     uart_ll_set_sclk(uart->dev, UART_SCLK_DEFAULT);
   }
@@ -381,10 +393,10 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 void dmx_uart_deinit(dmx_port_t dmx_num) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
   if (uart->num != 0) {  // Default UART port for console
-    periph_module_disable(uart_periph_signal[uart->num].module);
+    // 🔧 Changed
+    periph_module_disable(dmx_uart_periph(uart->num));
   }
 }
-
 bool dmx_uart_set_pin(dmx_port_t dmx_num, int tx, int rx, int rts) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
   esp_err_t err = uart_set_pin(uart->num, tx, rx, rts, -1);
